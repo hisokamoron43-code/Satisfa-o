@@ -6,10 +6,10 @@ import { resumirNotas, resumoPorServico, formatarNota } from '../services/client
 import { fetchClientGoals, saveClientGoalInDb, setClientGoalStatusInDb, deleteClientGoalInDb } from '../services/supabaseService';
 import { exportClientsPdf } from '../services/pdfExport';
 import { ClientImportModal } from '../components/clients/ClientImportModal';
+import {
+  validarNovoCliente, verificarNomeNovoCliente, gerarCodigoCliente, limparNomeEmpresa, dadosEmFalta,
+} from '../services/clientRegistration';
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-const PHONE_RE = /^\+?[0-9 ()-]{7,20}$/;
-const NIF_RE = /^[0-9]{9,14}$/;
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const fmt = (iso?: string) => (iso ? iso.slice(0, 10).split('-').reverse().join('/') : '—');
 
@@ -32,16 +32,9 @@ const emptyForm = (): ClientForm => ({
   sector: '', contractStart: '', contractEnd: '', services: [], notes: '', status: 'ACTIVE',
 });
 
+/** Só o nome da empresa é obrigatório. Os restantes campos só são validados se forem preenchidos. */
 function validateClient(f: ClientForm): string | null {
-  if (f.companyName.trim().length < 2 || f.companyName.trim().length > 200) return 'O nome da empresa deve ter entre 2 e 200 caracteres.';
-  if (f.nif && !NIF_RE.test(f.nif.trim())) return 'O NIF deve ter entre 9 e 14 dígitos.';
-  if (!f.email.trim()) return 'Indique o e-mail do cliente. É o único dado obrigatório além do nome da empresa.';
-  if (!EMAIL_RE.test(f.email.trim())) return 'O e-mail do cliente não é válido (exemplo: nome@empresa.ao).';
-  if (f.contactPerson.trim() && (f.contactPerson.trim().length < 2 || f.contactPerson.trim().length > 100)) return 'A pessoa de contacto deve ter entre 2 e 100 caracteres (ou deixe em branco e complete depois).';
-  if (f.phone && !PHONE_RE.test(f.phone.trim())) return 'O telefone não é válido (use dígitos, espaços, + e parênteses).';
-  if (f.contractStart && f.contractEnd && f.contractEnd < f.contractStart) return 'A data de fim do contrato é anterior ao início.';
-  if (f.notes.length > 2000) return 'As notas não podem ter mais de 2000 caracteres.';
-  return null;
+  return validarNovoCliente(f.companyName, f);
 }
 
 export const ClientsPage: React.FC = () => {
@@ -49,7 +42,7 @@ export const ClientsPage: React.FC = () => {
   const [importOpen, setImportOpen] = useState(false);
   const canDelete = currentUser?.role === 'ADMIN' || currentUser?.role === 'HR';
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE' | 'INCOMPLETE'>('ALL');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [goals, setGoals] = useState<ClientGoal[]>([]);
   const [clientModal, setClientModal] = useState<{ mode: 'create' | 'edit'; id?: string } | null>(null);
@@ -68,7 +61,7 @@ export const ClientsPage: React.FC = () => {
   const selected = clients.find(c => c.id === selectedId) ?? null;
 
   const rows = useMemo(() => clients
-    .filter(c => statusFilter === 'ALL' || c.status === statusFilter)
+    .filter(c => statusFilter === 'ALL' || (statusFilter === 'INCOMPLETE' ? dadosEmFalta(c).length > 0 : c.status === statusFilter))
     .filter(c => !search.trim() || [c.companyName, c.nif, c.contactPerson, c.sector].some(v => (v || '').toLowerCase().includes(search.toLowerCase())))
     .map(c => {
       const ev = evaluationsForClient(evaluations, c.id, c.companyName);
@@ -93,18 +86,30 @@ export const ClientsPage: React.FC = () => {
     const err = validateClient(form);
     if (err) { setFormError(err); return; }
     const payload = {
-      companyName: form.companyName.trim(), nif: form.nif.trim() || undefined, contactPerson: form.contactPerson.trim(),
+      companyName: limparNomeEmpresa(form.companyName), nif: form.nif.trim() || undefined, contactPerson: form.contactPerson.trim(),
       email: form.email.trim(), phone: form.phone.trim(), address: form.address.trim() || undefined,
       city: form.city.trim() || 'Luanda', sector: form.sector.trim() || undefined,
       contractStart: form.contractStart || undefined, contractEnd: form.contractEnd || undefined,
       notes: form.notes.trim() || undefined, contractedServices: form.services,
     };
+
+    // Nova empresa: não duplicar (compara com ativas e inativas, ignorando maiúsculas, acentos e pontuação)
+    if (clientModal?.mode !== 'edit') {
+      const v = verificarNomeNovoCliente(payload.companyName, clients);
+      if (v.tipo === 'JA_EXISTE') { setFormError(`Já existe a empresa «${v.cliente.companyName}» (${v.cliente.internalCode}). Procure-a na lista em vez de criar outra.`); return; }
+      if (v.tipo === 'JA_EXISTE_INATIVO') { setFormError(`Já existe a empresa «${v.cliente.companyName}», mas está inativa. Reative-a em vez de criar outra.`); return; }
+      if (v.tipo === 'PARECIDO') {
+        const lista = v.candidatos.map(m => `• ${m.client.companyName} (${m.client.internalCode})`).join('\n');
+        if (!window.confirm(`Já existe uma empresa muito parecida:\n${lista}\n\nÉ outra empresa? Registar «${payload.companyName}» mesmo assim?`)) return;
+      }
+    }
+
     setSaving(true);
     let res;
     if (clientModal?.mode === 'edit' && clientModal.id) {
       res = await updateClient(clientModal.id, { ...payload, status: form.status });
     } else {
-      const internalCode = `CLI-${Date.now().toString(36).toUpperCase().slice(-6)}`;
+      const internalCode = gerarCodigoCliente(clients.map(c => c.internalCode));
       res = await addClient({ ...payload, internalCode, status: 'ACTIVE' } as any);
       if (res.success && res.data) setSelectedId(res.data.id);
     }
@@ -216,6 +221,7 @@ export const ClientsPage: React.FC = () => {
           <option value="ALL">Todos os estados</option>
           <option value="ACTIVE">Ativos</option>
           <option value="INACTIVE">Inativos</option>
+          <option value="INCOMPLETE">Com dados em falta</option>
         </select>
       </div>
 
@@ -234,6 +240,7 @@ export const ClientsPage: React.FC = () => {
               </div>
               <p className="text-xs text-slate-500 mt-0.5 truncate">
                 {c.sector || 'Sem sector'} · {c.nif ? `NIF ${c.nif}` : 'NIF por preencher'}
+                {dadosEmFalta(c).length >= 4 && <span className="text-amber-700 font-bold"> · cadastro por completar</span>}
                 {expired && <span className="text-rose-600 font-bold"> · contrato expirado</span>}
               </p>
               <p className="text-[11px] text-slate-600 mt-1">
@@ -277,17 +284,10 @@ export const ClientsPage: React.FC = () => {
                   <div><dt className="text-slate-500">Contrato</dt><dd className="font-semibold text-slate-900">{fmt(selected.contractStart)} → {fmt(selected.contractEnd)}</dd></div>
                 </dl>
                 {(() => {
-                  const emFalta = [
-                    !selected.contactPerson && 'pessoa de contacto',
-                    !selected.phone && 'telefone',
-                    !selected.nif && 'NIF',
-                    !selected.address && 'morada',
-                    !selected.sector && 'sector',
-                    !selected.contractStart && 'início do contrato',
-                  ].filter(Boolean) as string[];
+                  const emFalta = dadosEmFalta(selected);
                   return emFalta.length > 0 ? (
                     <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                      <strong>Dados em falta:</strong> {emFalta.join(', ')}. Clique em «Editar» para completar.
+                      <strong>Dados por preencher (opcionais):</strong> {emFalta.join(', ')}. Clique em «Editar» para completar quando tiver a informação.
                     </p>
                   ) : null;
                 })()}
@@ -424,14 +424,14 @@ export const ClientsPage: React.FC = () => {
               <button onClick={() => setClientModal(null)} className="text-slate-400 cursor-pointer text-lg">×</button>
             </div>
             <p className="mx-5 mt-4 text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-              Só o <strong>nome da empresa</strong> e o <strong>e-mail</strong> são obrigatórios. Os restantes dados podem ser completados mais tarde, ao editar o cliente.
+              Só o <strong>nome da empresa</strong> é obrigatório. Todos os outros dados são opcionais e podem ser completados mais tarde, ao editar o cliente (ou quando a empresa avaliar o serviço).
             </p>
             <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Field label="Nome da empresa *" wide><input value={form.companyName} onChange={e => setForm({ ...form, companyName: e.target.value })} maxLength={200} className="inp" /></Field>
               <Field label="NIF (9 a 14 dígitos)"><input value={form.nif} onChange={e => setForm({ ...form, nif: e.target.value })} maxLength={14} className="inp" /></Field>
               <Field label="Sector"><input value={form.sector} onChange={e => setForm({ ...form, sector: e.target.value })} maxLength={80} className="inp" /></Field>
               <Field label="Pessoa de contacto"><input value={form.contactPerson} onChange={e => setForm({ ...form, contactPerson: e.target.value })} maxLength={100} className="inp" /></Field>
-              <Field label="E-mail *"><input type="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} maxLength={254} className="inp" /></Field>
+              <Field label="E-mail"><input type="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} maxLength={254} className="inp" /></Field>
               <Field label="Telefone"><input value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} maxLength={20} className="inp" /></Field>
               <Field label="Cidade"><input value={form.city} onChange={e => setForm({ ...form, city: e.target.value })} maxLength={80} className="inp" /></Field>
               <Field label="Morada" wide><input value={form.address} onChange={e => setForm({ ...form, address: e.target.value })} maxLength={200} className="inp" /></Field>

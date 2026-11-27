@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
+import { validarNovoCliente, limparNomeEmpresa, verificarNomeNovoCliente, montarNovoCliente, type DadosOpcionaisCliente } from '../services/clientRegistration';
 import { CLIENT_IMPORT_BATCH_SIZE, type ClientInput } from '../services/clientImport';
 import { 
   UserProfile, Client, ServiceItem, Provider, Evaluation, HRCase, ProviderPermissionAudit, AuditLog, UserRole, FormQuestion,
@@ -62,6 +63,7 @@ import {
   savePassingThresholdToDb,
   submitEvaluationViaRpc,
   associateEvaluationClientViaRpc,
+  registerClientForEvaluationViaRpc,
   assignEvaluationProviderViaRpc,
   updateEvaluationScoresInDb,
   assignEvaluationTeamInDb,
@@ -156,6 +158,13 @@ interface AppContextType {
   addEvaluation: (evaluation: Omit<Evaluation, 'id' | 'reference' | 'evaluationDate'>) => Promise<{ success: boolean; id?: string; reference?: string; error?: string }>;
   updateEvaluationStatus: (id: string, status: Evaluation['status'], correctiveStatus: Evaluation['correctiveActionStatus']) => Promise<{ success: boolean; error?: string }>;
   associateEvaluationClient: (evaluationId: string, clientId: string) => Promise<{ success: boolean; error?: string }>;
+  /**
+   * Registra a empresa escrita pelo cliente (só o nome é obrigatório) e associa-lhe a avaliação, numa só operação.
+   * Se já existir uma empresa ativa com o mesmo nome, reutiliza-a (created = false). `partial` = a empresa foi criada
+   * mas a associação falhou (a empresa fica disponível na lista para associar manualmente).
+   */
+  registerClientForEvaluation: (evaluationId: string, dados: DadosOpcionaisCliente & { companyName: string }) =>
+    Promise<{ success: boolean; created?: boolean; client?: Client; partial?: boolean; error?: string }>;
   assignEvaluationProvider: (evaluationId: string, providerId: string) => Promise<{ success: boolean; data?: any; error?: string }>;
   assignEvaluationTeam: (evaluationId: string, teamId: string, teamName?: string) => Promise<{ success: boolean; error?: string }>;
   updateEvaluationScores: (evaluationId: string, updates: {
@@ -777,6 +786,70 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }));
 
     return { success: true };
+  };
+
+  // Atualiza a avaliação em memória depois de associada a uma empresa (nome original do cliente preservado)
+  const aplicarAssociacaoLocal = (evaluationId: string, client: Client) => {
+    setEvaluations(prev => prev.map(e => e.id === evaluationId
+      ? { ...e, clientId: client.id, clientName: client.companyName, clientNameInput: e.clientNameInput || e.clientName }
+      : e));
+  };
+
+  const registerClientForEvaluation = async (
+    evaluationId: string,
+    dados: DadosOpcionaisCliente & { companyName: string }
+  ): Promise<{ success: boolean; created?: boolean; client?: Client; partial?: boolean; error?: string }> => {
+    const erroValidacao = validarNovoCliente(dados.companyName, dados);
+    if (erroValidacao) return { success: false, error: erroValidacao };
+
+    const nome = limparNomeEmpresa(dados.companyName);
+    const avaliacao = evaluations.find(e => e.id === evaluationId);
+
+    // Nunca duplicar: se já existe uma empresa com este nome, usa-se essa.
+    const verificacao = verificarNomeNovoCliente(nome, clients);
+    if (verificacao.tipo === 'JA_EXISTE') {
+      const res = await associateEvaluationClientViaRpc(evaluationId, verificacao.cliente.id);
+      if (!res.success) return { success: false, error: res.error || 'Falha ao associar a empresa à avaliação.' };
+      aplicarAssociacaoLocal(evaluationId, verificacao.cliente);
+      logAction('UPDATE', 'Evaluation', evaluationId, 'SUCCESS', `Associada avaliação ${avaliacao?.reference ?? ''} à empresa já cadastrada "${verificacao.cliente.companyName}".`);
+      return { success: true, created: false, client: verificacao.cliente };
+    }
+    if (verificacao.tipo === 'JA_EXISTE_INATIVO') {
+      return { success: false, error: `Já existe uma empresa inativa com este nome («${verificacao.cliente.companyName}»). Reative-a na página de Clientes e depois associe-a.` };
+    }
+
+    // Caminho principal: uma só transação na base de dados (cria a empresa e associa a avaliação).
+    const rpc = await registerClientForEvaluationViaRpc(evaluationId, { ...dados, companyName: nome });
+    if (rpc.success && rpc.client) {
+      const criado = rpc.client;
+      setClients(prev => (prev.some(c => c.id === criado.id) ? prev : [criado, ...prev]));
+      aplicarAssociacaoLocal(evaluationId, criado);
+      if (rpc.created) {
+        logAction('CREATE', 'Client', criado.id, 'SUCCESS', `Empresa "${criado.companyName}" registada a partir da avaliação ${avaliacao?.reference ?? evaluationId} e associada.`);
+      }
+      return { success: true, created: !!rpc.created, client: criado };
+    }
+    if (!rpc.migrationMissing) {
+      logAction('CREATE', 'Client', undefined, 'DENIED', `Falha ao registar empresa a partir da avaliação: ${rpc.error || 'erro desconhecido'}`);
+      return { success: false, error: rpc.error || 'Não foi possível registar a empresa.' };
+    }
+
+    // Alternativa (migração 1023 ainda por executar): criar e depois associar, em dois passos.
+    const novo = montarNovoCliente(nome, dados, clients.map(c => c.internalCode));
+    const origem = `Registado a partir da avaliação ${avaliacao?.reference ?? evaluationId} em ${new Date().toLocaleDateString('pt-PT')} (nome escrito pelo cliente: «${avaliacao?.clientNameInput || avaliacao?.clientName || nome}»).`;
+    novo.notes = novo.notes ? `${novo.notes}\n${origem}` : origem;
+    const criado = await addClient(novo);
+    if (!criado.success || !criado.data) return { success: false, error: criado.error || 'Não foi possível registar a empresa.' };
+
+    const assoc = await associateEvaluationClientViaRpc(evaluationId, criado.data.id);
+    if (!assoc.success) {
+      return {
+        success: false, partial: true, client: criado.data,
+        error: `A empresa «${criado.data.companyName}» foi registada, mas não foi possível associá-la à avaliação (${assoc.error || 'erro desconhecido'}). Escolha-a na lista e associe.`,
+      };
+    }
+    aplicarAssociacaoLocal(evaluationId, criado.data);
+    return { success: true, created: true, client: criado.data };
   };
 
   const assignEvaluationProvider = async (
@@ -1490,6 +1563,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       activityUndoLabel: activityUndo.length > 0 ? activityUndo[activityUndo.length - 1].label : null,
       activityUndoCount: activityUndo.length,
       addClient,
+      registerClientForEvaluation,
       deleteClient,
       importClients,
       updateClient,

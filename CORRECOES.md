@@ -546,3 +546,25 @@ tem de ser publicada à parte (CLI ou painel). Sem ela, o navegador não recebe 
 | Realce do item ativo desalinhado com o texto | Corrigido (código) | A pílula não tinha `top-0` e ficava 8 px abaixo do item |
 
 Validado por tipos (`tsc --noEmit`), build e capturas em Chromium (telemóvel claro/escuro, computador aberto/recolhido). Falta confirmar no iPhone real (WebKit).
+
+
+---
+
+## v41 — Empresas criadas a partir da avaliação; só o nome é obrigatório
+
+**Pedido:** a empresa tem uma base grande de clientes mas também presta serviços a clientes que não estão na base de dados, e
+eles avaliam. Ao associar uma avaliação a uma empresa, se o nome escrito pelo cliente não existir, o sistema tem de perguntar
+se se deseja registá-la e registá-la. Na criação de empresa/cliente a única coisa obrigatória passa a ser o nome.
+
+| Problema | Estado | Como foi resolvido |
+|---|---|---|
+| Sem forma de criar a empresa ao associar uma avaliação (só se podia escolher entre as já cadastradas) | Verificado (SQL) + Corrigido (código) | Pergunta «Deseja registá-la agora?» quando não há correspondência (ou ligação discreta quando há sugestões). Cria a empresa **e** associa a avaliação numa única transação: função `register_client_for_evaluation` (migração **1023**) |
+| E-mail obrigatório ao criar cliente | Corrigido (código) | Só o nome é obrigatório; os restantes campos só são validados se preenchidos (`clientRegistration.ts`) |
+| Telefone/e-mail vazios recusados pela base de dados (`''` falhava a verificação de formato) | Corrigido (código) | Vazios gravam-se como `NULL` ao criar e ao editar (permite também apagar o e-mail/telefone) |
+| Risco de empresas duplicadas (mesmo nome com outra grafia, empresa inativa, dois utilizadores ao mesmo tempo) | Verificado (SQL) + Corrigido (código) | Comparação sem maiúsculas/acentos/pontuação com ativas **e** inativas: reutiliza a existente, propõe reativar a inativa, pede confirmação se for «muito parecida». Na base de dados, bloqueio por nome dentro da transação |
+| Código interno `CLI-<data>` podia repetir | Corrigido (código) | Código `CLI-XXXXXX` aleatório e verificado contra os existentes |
+| Lista com milhares de empresas (select nativo / lista completa) | Corrigido (código) | Pesquisa com filtro e limite de 60 resultados visíveis (RH, Análise e Avaliações) |
+| Empresas registadas à pressa ficavam sem forma de serem completadas | Corrigido (código) | Filtro «Com dados em falta» na página de Clientes, aviso «cadastro por completar» e nota de origem (avaliação e data) |
+
+Detalhes e fluxo em `docs/CLIENTES_PELA_AVALIACAO.md`. **Ordem de aplicação:** 1020 → 1021 → 1022 → **1023**.
+Se a 1023 ainda não tiver sido executada, a aplicação usa o caminho em dois passos (criar e depois associar) e continua a funcionar.

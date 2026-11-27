@@ -1,5 +1,6 @@
 import { traduzirErro } from '../services/mensagensErro';
 import React, { useState, useEffect, useMemo } from 'react';
+import { AssociarEmpresaPanel } from '../components/clients/RegistarEmpresaDaAvaliacao';
 import { useApp } from '../context/AppContext';
 import { 
   HRCase, 
@@ -98,8 +99,7 @@ export const HumanResourcesPage: React.FC = () => {
     activities,
     teamHistory,
     addActivity,
-    deleteActivity,
-    associateEvaluationClient
+    deleteActivity
   } = useApp();
 
   const [activeTabSub, setActiveTabSub] = useState<'cases' | 'evaluation_review' | 'permissions'>('evaluation_review');
@@ -279,9 +279,10 @@ export const HumanResourcesPage: React.FC = () => {
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
-  const [selectedAssociateClientId, setSelectedAssociateClientId] = useState<string>('');
-  const [isAssociatingClient, setIsAssociatingClient] = useState<boolean>(false);
+  // Mantém o painel visível logo após associar/registar, para mostrar a confirmação (e associar outras avaliações com o mesmo nome)
+  const [mantemPainelEmpresaId, setMantemPainelEmpresaId] = useState<string | null>(null);
   const [associateSuccessMsg, setAssociateSuccessMsg] = useState<string | null>(null);
+  useEffect(() => { setMantemPainelEmpresaId(null); setAssociateSuccessMsg(null); }, [selectedEvalForReview?.id]);
 
   // Modal de Visualização de Snapshot Histórico Imutável
   const [selectedSnapshot, setSelectedSnapshot] = useState<EvaluationHistoricalSnapshot | null>(null);
@@ -1517,7 +1518,7 @@ export const HumanResourcesPage: React.FC = () => {
             </div>
 
             {/* VINCULAÇÃO / ASSOCIAÇÃO DE CLIENTE OFICIAL */}
-            {!selectedEvalForReview.clientId ? (
+            {(!selectedEvalForReview.clientId || mantemPainelEmpresaId === selectedEvalForReview.id) ? (
               <div className="mt-4 p-4 bg-amber-50 border-2 border-amber-300 rounded-xl space-y-2 text-xs">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
@@ -1534,53 +1535,16 @@ export const HumanResourcesPage: React.FC = () => {
                   </span>
                 </div>
 
-                <div className="flex flex-col sm:flex-row items-center gap-2 pt-2 border-t border-amber-200">
-                  <select
-                    value={selectedAssociateClientId}
-                    onChange={(e) => setSelectedAssociateClientId(e.target.value)}
-                    className="w-full sm:flex-1 bg-white border border-black rounded-lg px-3 py-2 text-xs font-bold text-slate-950"
-                  >
-                    <option value="">-- Selecione o Cliente Oficial Cadastrado --</option>
-                    {clients.filter(c => c.status === 'ACTIVE').map(c => (
-                      <option key={c.id} value={c.id}>
-                        {c.companyName} ({c.internalCode})
-                      </option>
-                    ))}
-                  </select>
-
-                  <button
-                    type="button"
-                    disabled={!selectedAssociateClientId || isAssociatingClient}
-                    onClick={async () => {
-                      if (!selectedAssociateClientId) return;
-                      setIsAssociatingClient(true);
-                      setAssociateSuccessMsg(null);
-                      const res = await associateEvaluationClient(selectedEvalForReview.id, selectedAssociateClientId);
-                      setIsAssociatingClient(false);
-                      if (res.success) {
-                        const matched = clients.find(c => c.id === selectedAssociateClientId);
-                        setSelectedEvalForReview(prev => prev ? {
-                          ...prev,
-                          clientId: selectedAssociateClientId,
-                          clientName: matched ? matched.companyName : prev.clientName
-                        } : null);
-                        setAssociateSuccessMsg('Cliente oficial associado com sucesso!');
-                      } else {
-                        setReviewError(res.error || 'Erro ao associar cliente.');
-                      }
+                <div className="pt-2 border-t border-amber-200">
+                  <AssociarEmpresaPanel
+                    evaluation={selectedEvalForReview}
+                    onError={(m) => setReviewError(m)}
+                    onAssociated={(c) => {
+                      setMantemPainelEmpresaId(selectedEvalForReview.id);
+                      setSelectedEvalForReview(prev => prev ? { ...prev, clientId: c.id, clientName: c.companyName } : null);
+                      setAssociateSuccessMsg(`Empresa «${c.companyName}» associada.`);
                     }}
-                    style={{ backgroundColor: '#8CBF26' }}
-                    className="w-full sm:w-auto px-4 py-2 rounded-lg text-slate-950 text-xs font-black border border-black shadow-xs disabled:opacity-50 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
-                  >
-                    {isAssociatingClient ? (
-                      <span>A associar...</span>
-                    ) : (
-                      <>
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Associar a Cliente Oficial</span>
-                      </>
-                    )}
-                  </button>
+                  />
                 </div>
                 {associateSuccessMsg && (
                   <p className="text-xs text-emerald-800 font-bold flex items-center gap-1">

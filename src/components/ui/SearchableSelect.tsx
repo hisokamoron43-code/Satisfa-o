@@ -12,10 +12,12 @@ interface Props {
   createLabel?: string;
   disabled?: boolean;
   ariaLabel?: string;
+  /** Limita quantas opções se desenham de uma vez (listas muito grandes, ex.: milhares de clientes). O filtro continua a pesquisar em todas. */
+  maxVisible?: number;
 }
 
 /** Lista de opções com filtro por escrita. Mantém as opções pré-definidas e aceita texto livre quando permitido. */
-export const SearchableSelect: React.FC<Props> = ({ options, value, onChange, placeholder = 'Escolher…', allowCreate = false, createLabel = 'Criar', disabled, ariaLabel }) => {
+export const SearchableSelect: React.FC<Props> = ({ options, value, onChange, placeholder = 'Escolher…', allowCreate = false, createLabel = 'Criar', disabled, ariaLabel, maxVisible }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const ref = useRef<HTMLDivElement>(null);
@@ -25,6 +27,7 @@ export const SearchableSelect: React.FC<Props> = ({ options, value, onChange, pl
   const q = query.trim().toLowerCase();
   const filtered = options.filter(o => !q || o.label.toLowerCase().includes(q) || (o.hint ?? '').toLowerCase().includes(q));
   const exists = options.some(o => o.label.toLowerCase() === q);
+  const shown = maxVisible && filtered.length > maxVisible ? filtered.slice(0, maxVisible) : filtered;
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
@@ -57,7 +60,7 @@ export const SearchableSelect: React.FC<Props> = ({ options, value, onChange, pl
               className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand" />
           </div>
           <ul role="listbox" className="max-h-60 overflow-y-auto py-1">
-            {filtered.map(o => (
+            {shown.map(o => (
               <li key={o.value}>
                 <button type="button" onClick={() => pick(o.value)}
                   className={`w-full text-left px-3 py-2 text-sm flex items-center justify-between gap-2 hover:bg-slate-50 ${o.value === value ? 'font-bold text-brand-dark' : 'text-slate-800'}`}>
@@ -66,6 +69,9 @@ export const SearchableSelect: React.FC<Props> = ({ options, value, onChange, pl
                 </button>
               </li>
             ))}
+            {shown.length < filtered.length && (
+              <li className="px-3 py-2 text-[11px] text-slate-500 border-t border-slate-100">A mostrar {shown.length} de {filtered.length}. Escreva mais letras para afinar a pesquisa.</li>
+            )}
             {filtered.length === 0 && !(allowCreate && q) && (
               <li className="px-3 py-2 text-xs text-slate-500">Nenhum resultado{q ? ` para "${query}"` : ''}.</li>
             )}

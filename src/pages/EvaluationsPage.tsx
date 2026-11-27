@@ -41,6 +41,7 @@ import {
 import { KpiDetailModal } from '../components/analytics/KpiDetailModal';
 import { getQueueStatus } from '../services/evaluationUtils';
 import { procurarEmpresa, descreverCorrespondencia } from '../services/clientMatching';
+import { RegistarEmpresaOferta } from '../components/clients/RegistarEmpresaDaAvaliacao';
 import { exportEvaluationsPdf } from '../services/pdfExport';
 
 export const EvaluationsPage: React.FC = () => {
@@ -1449,12 +1450,8 @@ export const EvaluationsPage: React.FC = () => {
               </div>
             )}
 
-            {correspondenciaAtual?.status === 'NONE' && (
-              <div className="p-3 bg-amber-50 text-amber-900 border border-amber-200 rounded-xl text-xs">
-                O nome escrito pelo cliente («{(associatingEval?.clientNameInput || associatingEval?.clientName || '').trim() || '—'}») não corresponde a nenhuma empresa cadastrada.
-                Escolha a empresa na lista abaixo ou cadastre-a primeiro na página de Clientes.
-              </div>
-            )}
+            {/* Empresa não existe na base de dados? Oferece registá-la (só o nome é obrigatório) */}
+            <RegistarEmpresaOferta evaluation={associatingEval} destaque={correspondenciaAtual?.status === 'NONE'} onDone={r => setSelectedClientId(r.client.id)} />
 
             {/* Pesquisa e Seleção Manual */}
             <div className="space-y-2">
@@ -1476,6 +1473,7 @@ export const EvaluationsPage: React.FC = () => {
                 {clients
                   .filter(c => c.status === 'ACTIVE')
                   .filter(c => !clientSearch || c.companyName.toLowerCase().includes(clientSearch.toLowerCase()) || c.internalCode.toLowerCase().includes(clientSearch.toLowerCase()))
+                  .slice(0, 60)
                   .map(c => (
                     <button
                       key={c.id}
@@ -1490,6 +1488,7 @@ export const EvaluationsPage: React.FC = () => {
                     </button>
                   ))}
               </div>
+              <p className="text-[10px] text-slate-500">Mostra até 60 empresas. Com uma base grande, escreva parte do nome ou o código para afinar.</p>
             </div>
 
             {/* Mensagens de Sucesso ou Erro */}

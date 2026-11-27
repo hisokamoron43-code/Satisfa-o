@@ -9,6 +9,7 @@ import type { ClientGoal, GoalMetric, GoalStatus, TeamMembership } from '../type
  */
 
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import type { DadosOpcionaisCliente } from './clientRegistration';
 import { withTimeout } from './withTimeout';
 import { 
   Client, 
@@ -475,43 +476,16 @@ export async function insertClientInDb(client: Omit<Client, 'id' | 'createdAt'>)
     return { success: true, id: newId, data: newClient };
   }
   try {
+    // Só o nome é obrigatório. Os opcionais vazios gravam-se como NULL: a base de dados recusa texto vazio
+    // em e-mail e telefone (verificação de formato), por isso «' '» nunca pode seguir daqui.
     const { data, error } = await supabase
       .from('clients')
-      .insert({
-        company_name: client.companyName,
-        internal_code: client.internalCode,
-        contact_person: client.contactPerson,
-        nif: client.nif || null,
-        address: client.address || null,
-        city: client.city || null,
-        sector: client.sector || null,
-        contract_start: client.contractStart || null,
-        contract_end: client.contractEnd || null,
-        notes: client.notes || null,
-        email: client.email,
-        phone: client.phone,
-        contracted_services: client.contractedServices,
-        status: client.status,
-      })
+      .insert(clientToDbRow(client))
       .select('*')
       .single();
 
     if (error) return { success: false, error: traduzirErro(error) };
-    return {
-      success: true,
-      id: data.id,
-      data: {
-        id: data.id,
-        companyName: data.company_name,
-        internalCode: data.internal_code,
-        contactPerson: data.contact_person || '',
-        email: data.email || '',
-        phone: data.phone || '',
-        contractedServices: data.contracted_services || [],
-        status: data.status,
-        createdAt: data.created_at ? data.created_at.substring(0, 10) : new Date().toISOString().substring(0, 10),
-      }
-    };
+    return { success: true, id: data.id, data: dbRowToClient(data) };
   } catch (err: any) {
     return { success: false, error: traduzirErro(err, 'Erro de rede ou falha na inserção do cliente.') };
   }
@@ -527,7 +501,7 @@ export async function updateClientInDb(id: string, updated: Partial<Client>): Pr
     const payload: any = {};
     if (updated.companyName) payload.company_name = updated.companyName;
     if (updated.internalCode) payload.internal_code = updated.internalCode;
-    if (updated.contactPerson !== undefined) payload.contact_person = updated.contactPerson;
+    if (updated.contactPerson !== undefined) payload.contact_person = updated.contactPerson || null;
     if (updated.nif !== undefined) payload.nif = updated.nif || null;
     if (updated.address !== undefined) payload.address = updated.address || null;
     if (updated.city !== undefined) payload.city = updated.city || null;
@@ -535,8 +509,8 @@ export async function updateClientInDb(id: string, updated: Partial<Client>): Pr
     if (updated.contractStart !== undefined) payload.contract_start = updated.contractStart || null;
     if (updated.contractEnd !== undefined) payload.contract_end = updated.contractEnd || null;
     if (updated.notes !== undefined) payload.notes = updated.notes || null;
-    if (updated.email) payload.email = updated.email;
-    if (updated.phone !== undefined) payload.phone = updated.phone;
+    if (updated.email !== undefined) payload.email = updated.email || null;
+    if (updated.phone !== undefined) payload.phone = updated.phone || null;
     if (updated.contractedServices) payload.contracted_services = updated.contractedServices;
     if (updated.status) payload.status = updated.status;
 
@@ -2432,6 +2406,55 @@ export async function associateEvaluationClientViaRpc(
     return { success: false, error: data?.error || 'Falha ao associar cliente à avaliação.' };
   } catch (err: any) {
     return { success: false, error: traduzirErro(err, 'Erro de comunicação ao associar cliente.') };
+  }
+}
+
+/**
+ * REGISTAR A EMPRESA A PARTIR DA AVALIAÇÃO E ASSOCIÁ-LA (HR / ADMIN / DIRECTOR)
+ *
+ * Quando o nome escrito pelo cliente no formulário não existe na base de dados, o RH regista a empresa
+ * e associa a avaliação numa única transação (função SQL register_client_for_evaluation, migração 1023).
+ * Só o nome é obrigatório. Se já existir uma empresa ativa com o mesmo nome, é reutilizada (created = false).
+ *
+ * `migrationMissing = true` significa que a função ainda não existe na base de dados (migração 1023 por
+ * executar): o chamador usa então o caminho em dois passos (criar + associar).
+ */
+export async function registerClientForEvaluationViaRpc(
+  evaluationId: string,
+  dados: DadosOpcionaisCliente & { companyName: string }
+): Promise<{ success: boolean; created?: boolean; client?: Client; error?: string; migrationMissing?: boolean }> {
+  if (!isSupabaseConfigured) return { success: false, migrationMissing: true };
+  try {
+    if (!isValidUuid(evaluationId)) {
+      return { success: false, error: 'Identificador de avaliação inválido (formato UUID esperado).' };
+    }
+    const { data, error } = await supabase.rpc('register_client_for_evaluation', {
+      p_evaluation_id: evaluationId,
+      p_data: {
+        companyName: dados.companyName,
+        nif: dados.nif || null,
+        contactPerson: dados.contactPerson || null,
+        email: dados.email || null,
+        phone: dados.phone || null,
+        address: dados.address || null,
+        city: dados.city || null,
+        sector: dados.sector || null,
+        notes: dados.notes || null,
+      },
+    });
+    if (error) {
+      const msg = `${error.code ?? ''} ${error.message ?? ''}`;
+      if (/PGRST202|42883|register_client_for_evaluation/.test(msg) && /schema cache|does not exist|Could not find/i.test(msg)) {
+        return { success: false, migrationMissing: true };
+      }
+      return { success: false, error: traduzirErro(error) };
+    }
+    if (data && data.success && data.client) {
+      return { success: true, created: !!data.created, client: dbRowToClient(data.client) };
+    }
+    return { success: false, error: data?.error || 'Falha ao registar a empresa cliente.' };
+  } catch (err: any) {
+    return { success: false, error: traduzirErro(err, 'Erro de comunicação ao registar a empresa cliente.') };
   }
 }
 

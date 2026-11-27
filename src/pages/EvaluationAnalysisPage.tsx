@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { AssociarEmpresaPanel } from '../components/clients/RegistarEmpresaDaAvaliacao';
 import { SecureAudio } from '../components/SecureAudio';
 import { useApp } from '../context/AppContext';
 import { Evaluation, EvaluationCriterion, Provider, AuditorReview } from '../types';
@@ -43,7 +44,6 @@ export const EvaluationAnalysisPage: React.FC = () => {
     services, 
     clients, 
     providers,
-    associateEvaluationClient,
     assignEvaluationProvider,
     activeRole,
     currentUser,
@@ -83,9 +83,9 @@ export const EvaluationAnalysisPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Associação inline se faltar cliente
-  const [inlineClientId, setInlineClientId] = useState('');
-  const [isAssociatingClient, setIsAssociatingClient] = useState(false);
+  // Mantém o painel da empresa visível logo após associar/registar (confirmação e associação das outras avaliações com o mesmo nome)
+  const [mantemPainelEmpresaId, setMantemPainelEmpresaId] = useState<string | null>(null);
+  useEffect(() => { setMantemPainelEmpresaId(null); }, [selectedEval?.id]);
 
   // Atribuição inline se faltar prestador
   const [inlineProviderId, setInlineProviderId] = useState('');
@@ -124,7 +124,6 @@ export const EvaluationAnalysisPage: React.FC = () => {
       fetchHomologationHistory(evalItem.id).then(setHistory);
     }
 
-    setInlineClientId('');
     setInlineProviderId('');
 
     // Inicializar notas de revisão com base nas notas já existentes ou média calculada
@@ -249,27 +248,6 @@ export const EvaluationAnalysisPage: React.FC = () => {
       setTimeout(() => {
         setIsModalOpen(false);
       }, 2500);
-    }
-  };
-
-  // Associação de cliente inline
-  const handleInlineAssociateClient = async () => {
-    if (!selectedEval || !inlineClientId) return;
-    setIsAssociatingClient(true);
-    setErrorMsg(null);
-
-    const res = await associateEvaluationClient(selectedEval.id, inlineClientId);
-    setIsAssociatingClient(false);
-
-    if (!res.success) {
-      setErrorMsg(res.error || 'Falha ao associar cliente.');
-    } else {
-      const c = clients.find(cl => cl.id === inlineClientId);
-      setSelectedEval(prev => prev ? {
-        ...prev,
-        clientId: inlineClientId,
-        clientName: c ? c.companyName : prev.clientName
-      } : null);
     }
   };
 
@@ -568,51 +546,41 @@ export const EvaluationAnalysisPage: React.FC = () => {
                 </div>
               )}
 
-              {/* BLOQUEADORES DE PRÉ-REQUISITOS (CLIENTE E FUNCIONÁRIO) */}
-              {hasPrerequisiteBlocker && (
+              {/* PRÉ-REQUISITO 1: EMPRESA CLIENTE (associar, ou registar se ainda não existe) */}
+              {(isMissingClient || mantemPainelEmpresaId === selectedEval.id) && (
+                <div className={`p-4 border-2 rounded-2xl space-y-2 text-xs ${isMissingClient ? 'bg-rose-50 border-rose-300 text-rose-950' : 'bg-emerald-50 border-emerald-300 text-emerald-950'}`}>
+                  <div className={`flex items-center gap-2 font-black ${isMissingClient ? 'text-rose-900' : 'text-emerald-900'}`}>
+                    {isMissingClient ? <AlertTriangle className="w-4 h-4 text-rose-600" /> : <CheckCircle2 className="w-4 h-4 text-emerald-600" />}
+                    <span>{isMissingClient ? 'Pré-requisito pendente para homologação: empresa cliente' : 'Empresa cliente associada'}</span>
+                  </div>
+                  <p className="text-[11px] text-slate-700">
+                    O cliente escreveu no formulário: <strong className="text-slate-950">"{selectedEval.clientNameInput || selectedEval.clientName}"</strong>
+                  </p>
+                  <div className="bg-white p-3 rounded-xl border border-slate-200">
+                    <AssociarEmpresaPanel
+                      evaluation={selectedEval}
+                      onError={(m) => setErrorMsg(m)}
+                      onAssociated={(c) => {
+                        setMantemPainelEmpresaId(selectedEval.id);
+                        setSelectedEval(prev => prev ? { ...prev, clientId: c.id, clientName: c.companyName } : null);
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* PRÉ-REQUISITO 2: FUNCIONÁRIO */}
+              {isMissingProvider && (
                 <div className="p-4 bg-rose-50 border-2 border-rose-300 rounded-2xl space-y-3 text-xs text-rose-950">
                   <div className="flex items-center gap-2 font-black text-rose-900">
                     <AlertTriangle className="w-4 h-4 text-rose-600" />
-                    <span>Pré-requisitos Obrigatórios Pendentes para Homologação</span>
+                    <span>Pré-requisito pendente para homologação: funcionário</span>
                   </div>
 
-                  {/* 1. Falta Empresa Oficial */}
-                  {isMissingClient && (
-                    <div className="bg-white p-3 rounded-xl border border-rose-200 space-y-2">
-                      <p className="font-bold text-slate-900">
-                        1. Falta associar uma empresa cliente oficial cadastrada:
-                      </p>
-                      <p className="text-[11px] text-slate-600">
-                        O cliente escreveu no formulário: <strong className="text-slate-950">"{selectedEval.clientNameInput || selectedEval.clientName}"</strong>
-                      </p>
-                      <div className="flex items-center gap-2 pt-1">
-                        <select
-                          value={inlineClientId}
-                          onChange={(e) => setInlineClientId(e.target.value)}
-                          className="flex-1 bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-900"
-                        >
-                          <option value="">-- Selecione o Cliente Oficial --</option>
-                          {clients.filter(c => c.status === 'ACTIVE').map(c => (
-                            <option key={c.id} value={c.id}>{c.companyName} ({c.internalCode})</option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          disabled={!inlineClientId || isAssociatingClient}
-                          onClick={handleInlineAssociateClient}
-                          className="px-3 py-1.5 bg-brand-dark text-white font-bold rounded-lg text-xs disabled:opacity-40"
-                        >
-                          {isAssociatingClient ? 'A gravar...' : 'Associar'}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* 2. Falta Funcionário */}
                   {isMissingProvider && (
                     <div className="bg-white p-3 rounded-xl border border-rose-200 space-y-2">
                       <p className="font-bold text-slate-900">
-                        2. Falta atribuir o funcionário/técnico que realizou o serviço:
+                        Falta atribuir o funcionário/técnico que realizou o serviço:
                       </p>
                       <div className="flex items-center gap-2 pt-1">
                         <select
