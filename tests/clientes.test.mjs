@@ -97,3 +97,35 @@ test('dados em falta: lista o que falta, sem exigir nada', () => {
     [],
   );
 });
+
+import { agruparDuplicados, completudeCliente } from '../src/services/clientRegistration.ts';
+
+test('duplicados: agrupa por nome normalizado (ignora forma jurídica) e por NIF; sugere a mais completa e ativa', () => {
+  const lista = [
+    C('1', 'Unitel', { createdAt: '2026-01-01' }),
+    C('2', 'UNITEL, S.A.', { createdAt: '2026-02-01', email: 'a@unitel.ao', phone: '+244 923 000 000', nif: '5400000001' }),
+    C('3', 'Outra Marca', { nif: '5400000001' }),                       // mesmo NIF que a 2 → entra no grupo
+    C('4', 'Sonangol E.P.'),                                             // sozinha
+    C('5', 'Unitel Antiga', { status: 'INACTIVE' }),                     // nome diferente → fora
+  ];
+  const g = agruparDuplicados(lista);
+  assert.equal(g.length, 1);
+  assert.deepEqual(g[0].clientes.map(c => c.id).sort(), ['1', '2', '3']);
+  assert.equal(g[0].clientes[0].id, '2');                                // mais completa fica em primeiro
+  assert.match(g[0].motivo, /mesmo nome/);
+  assert.match(g[0].motivo, /mesmo NIF/);
+  assert.ok(completudeCliente(lista[1]) > completudeCliente(lista[0]));
+});
+
+test('duplicados: o número de avaliações pesa mais do que a completude; inativas ficam depois', () => {
+  const lista = [
+    C('a', 'Banco BAI', { email: 'x@y.ao', phone: '+244 923 000 000' }),
+    C('b', 'banco bai', {}),
+    C('c', 'Banco  BAI', { status: 'INACTIVE', email: 'x@y.ao', phone: '+244 923 000 000', nif: '5400000009' }),
+  ];
+  const g = agruparDuplicados(lista, { b: 12 });
+  assert.equal(g[0].clientes[0].id, 'b');
+  assert.equal(g[0].clientes[2].id, 'c');
+  assert.deepEqual(agruparDuplicados([]), []);
+  assert.deepEqual(agruparDuplicados([C('z', 'Só Uma')]), []);
+});

@@ -6,8 +6,9 @@ import { resumirNotas, resumoPorServico, formatarNota } from '../services/client
 import { fetchClientGoals, saveClientGoalInDb, setClientGoalStatusInDb, deleteClientGoalInDb } from '../services/supabaseService';
 import { exportClientsPdf } from '../services/pdfExport';
 import { ClientImportModal } from '../components/clients/ClientImportModal';
+import { DuplicadosModal } from '../components/clients/DuplicadosModal';
 import {
-  validarNovoCliente, verificarNomeNovoCliente, gerarCodigoCliente, limparNomeEmpresa, dadosEmFalta,
+  validarNovoCliente, verificarNomeNovoCliente, gerarCodigoCliente, limparNomeEmpresa, dadosEmFalta, agruparDuplicados,
 } from '../services/clientRegistration';
 
 const todayIso = () => new Date().toISOString().slice(0, 10);
@@ -38,8 +39,9 @@ function validateClient(f: ClientForm): string | null {
 }
 
 export const ClientsPage: React.FC = () => {
-  const { clients, services, evaluations, addClient, updateClient, toggleClientStatus, deleteClient, importClients, currentUser } = useApp();
+  const { clients, services, evaluations, addClient, updateClient, toggleClientStatus, deleteClient, importClients, mergeClients, currentUser } = useApp();
   const [importOpen, setImportOpen] = useState(false);
+  const [duplicadosOpen, setDuplicadosOpen] = useState(false);
   const canDelete = currentUser?.role === 'ADMIN' || currentUser?.role === 'HR';
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE' | 'INCOMPLETE'>('ALL');
@@ -93,14 +95,16 @@ export const ClientsPage: React.FC = () => {
       notes: form.notes.trim() || undefined, contractedServices: form.services,
     };
 
-    // Nova empresa: não duplicar (compara com ativas e inativas, ignorando maiúsculas, acentos e pontuação)
-    if (clientModal?.mode !== 'edit') {
-      const v = verificarNomeNovoCliente(payload.companyName, clients);
-      if (v.tipo === 'JA_EXISTE') { setFormError(`Já existe a empresa «${v.cliente.companyName}» (${v.cliente.internalCode}). Procure-a na lista em vez de criar outra.`); return; }
+    // Nova empresa, ou empresa renomeada: não duplicar (compara com ativas e inativas, ignorando maiúsculas, acentos e pontuação)
+    const aEditar = clientModal?.mode === 'edit' ? clients.find(c => c.id === clientModal.id) : undefined;
+    const mudouONome = !aEditar || limparNomeEmpresa(aEditar.companyName) !== payload.companyName;
+    if (mudouONome) {
+      const v = verificarNomeNovoCliente(payload.companyName, clients.filter(c => c.id !== aEditar?.id));
+      if (v.tipo === 'JA_EXISTE') { setFormError(`Já existe a empresa «${v.cliente.companyName}» (${v.cliente.internalCode}). Procure-a na lista em vez de criar outra (se forem a mesma empresa, use «Duplicados» para as fundir).`); return; }
       if (v.tipo === 'JA_EXISTE_INATIVO') { setFormError(`Já existe a empresa «${v.cliente.companyName}», mas está inativa. Reative-a em vez de criar outra.`); return; }
       if (v.tipo === 'PARECIDO') {
         const lista = v.candidatos.map(m => `• ${m.client.companyName} (${m.client.internalCode})`).join('\n');
-        if (!window.confirm(`Já existe uma empresa muito parecida:\n${lista}\n\nÉ outra empresa? Registar «${payload.companyName}» mesmo assim?`)) return;
+        if (!window.confirm(`Já existe uma empresa muito parecida:\n${lista}\n\nÉ outra empresa? ${aEditar ? 'Guardar' : 'Registar'} «${payload.companyName}» mesmo assim?`)) return;
       }
     }
 
@@ -177,6 +181,8 @@ export const ClientsPage: React.FC = () => {
   const selEvals = selected ? evaluationsForClient(evaluations, selected.id, selected.companyName) : [];
   const notasCliente = useMemo(() => resumirNotas(selEvals), [selEvals]);
   const notasPorServico = useMemo(() => resumoPorServico(selEvals, services), [selEvals, services]);
+  const gruposDuplicados = useMemo(() => agruparDuplicados(clients), [clients]);
+  const selTemDuplicados = !!selected && gruposDuplicados.some(g => g.clientes.some(c => c.id === selected.id));
   const selGoals = selected ? goals.filter(g => g.clientId === selected.id).sort((a, b) => a.dueDate.localeCompare(b.dueDate)) : [];
 
   return (
@@ -190,6 +196,10 @@ export const ClientsPage: React.FC = () => {
           <button onClick={() => setImportOpen(true)} className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl text-xs cursor-pointer">
             Importar em lote
           </button>
+          <button onClick={() => setDuplicadosOpen(true)}
+            className={`px-3.5 py-2 font-bold rounded-xl text-xs cursor-pointer ${gruposDuplicados.length > 0 ? 'bg-amber-100 hover:bg-amber-200 text-amber-900' : 'bg-slate-100 hover:bg-slate-200 text-slate-800'}`}>
+            Duplicados{gruposDuplicados.length > 0 ? ` (${gruposDuplicados.length})` : ''}
+          </button>
           <button
             onClick={() => exportClientsPdf(clients, currentUser?.name || 'Sistema')}
             disabled={clients.length === 0}
@@ -202,6 +212,10 @@ export const ClientsPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {duplicadosOpen && (
+        <DuplicadosModal clients={clients} evaluations={evaluations} onMerge={mergeClients} onClose={() => setDuplicadosOpen(false)} />
+      )}
 
       {importOpen && (
         <ClientImportModal existing={clients} onImport={importClients} onClose={() => setImportOpen(false)} />
@@ -283,6 +297,12 @@ export const ClientsPage: React.FC = () => {
                   <div><dt className="text-slate-500">Sector</dt><dd className="font-semibold text-slate-900">{selected.sector || '—'}</dd></div>
                   <div><dt className="text-slate-500">Contrato</dt><dd className="font-semibold text-slate-900">{fmt(selected.contractStart)} → {fmt(selected.contractEnd)}</dd></div>
                 </dl>
+                {selTemDuplicados && (
+                  <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 flex flex-wrap items-center gap-2">
+                    <span><strong>Possível duplicado:</strong> existe outra empresa com o mesmo nome ou NIF.</span>
+                    <button onClick={() => setDuplicadosOpen(true)} className="font-black underline cursor-pointer">Rever e fundir</button>
+                  </p>
+                )}
                 {(() => {
                   const emFalta = dadosEmFalta(selected);
                   return emFalta.length > 0 ? (

@@ -187,7 +187,7 @@ const anonPode = async (nome) => (await direto(`SELECT has_function_privilege('a
 registar('N-10a', 'anon não executa funções de trigger', (await anonPode('trg_evaluations_ligar_atividade')) === false && (await anonPode('guard_provider_authorization')) === false);
 registar('N-10b', 'anon não executa a homologação', (await anonPode('calculate_and_finalize_evaluation')) === false);
 const anonFuncoes = (await direto(`SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND has_function_privilege('anon',p.oid,'EXECUTE') ORDER BY 1`)).rows.map((x) => x.proname);
-const permitidas = ['audio_upload_quota_ok', 'current_provider_id', 'current_user_email', 'current_user_role', 'get_login_methods', 'is_admin', 'is_hr_or_admin', 'is_staff', 'list_public_team_providers', 'submit_evaluation'];
+const permitidas = ['audio_upload_quota_ok', 'current_provider_id', 'current_user_email', 'current_user_role', 'get_login_methods', 'is_admin', 'is_hr_or_admin', 'is_staff', 'list_public_team_providers', 'submit_evaluation', 'suggest_public_company_names'];
 const fora = anonFuncoes.filter((f) => !permitidas.includes(f));
 registar('N-10c', 'Lista de funções executáveis por anon limitada ao necessário', fora.length === 0, fora.length ? `extra: ${fora.join(', ')}` : `${anonFuncoes.length} funções`);
 

@@ -64,6 +64,7 @@ import {
   submitEvaluationViaRpc,
   associateEvaluationClientViaRpc,
   registerClientForEvaluationViaRpc,
+  mergeClientsViaRpc,
   assignEvaluationProviderViaRpc,
   updateEvaluationScoresInDb,
   assignEvaluationTeamInDb,
@@ -165,6 +166,9 @@ interface AppContextType {
    */
   registerClientForEvaluation: (evaluationId: string, dados: DadosOpcionaisCliente & { companyName: string }) =>
     Promise<{ success: boolean; created?: boolean; client?: Client; partial?: boolean; error?: string }>;
+  /** Funde duas empresas duplicadas: tudo o que for possível passa para `keepId`. Recarrega os dados no fim. */
+  mergeClients: (keepId: string, removeId: string) =>
+    Promise<{ success: boolean; error?: string; evaluationsMoved?: number; homologatedKept?: number; removedKept?: boolean }>;
   assignEvaluationProvider: (evaluationId: string, providerId: string) => Promise<{ success: boolean; data?: any; error?: string }>;
   assignEvaluationTeam: (evaluationId: string, teamId: string, teamName?: string) => Promise<{ success: boolean; error?: string }>;
   updateEvaluationScores: (evaluationId: string, updates: {
@@ -850,6 +854,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     aplicarAssociacaoLocal(evaluationId, criado.data);
     return { success: true, created: true, client: criado.data };
+  };
+
+  const mergeClients = async (keepId: string, removeId: string) => {
+    const mantida = clients.find(c => c.id === keepId);
+    const removida = clients.find(c => c.id === removeId);
+    const res = await mergeClientsViaRpc(keepId, removeId);
+    if (!res.success) {
+      logAction('UPDATE', 'Client', keepId, 'DENIED', `Falha ao fundir empresas: ${res.error || 'erro desconhecido'}`);
+      return { success: false, error: res.error };
+    }
+    logAction('UPDATE', 'Client', keepId, 'SUCCESS', `Empresa "${removida?.companyName ?? removeId}" fundida em "${mantida?.companyName ?? keepId}".`);
+    await refreshFromSupabase(); // avaliações, atividades e metas mudaram de empresa
+    return { success: true, evaluationsMoved: res.evaluationsMoved, homologatedKept: res.homologatedKept, removedKept: res.removedKept };
   };
 
   const assignEvaluationProvider = async (
@@ -1564,6 +1581,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       activityUndoCount: activityUndo.length,
       addClient,
       registerClientForEvaluation,
+      mergeClients,
       deleteClient,
       importClients,
       updateClient,

@@ -51,10 +51,35 @@ Função `register_client_for_evaluation(p_evaluation_id uuid, p_data jsonb)`:
 - Devolve `{ success, created, clientId, clientName, client }` (`created = false` quando reutilizou uma empresa existente).
 - Depende de `sicsc_norm_text` (migração 1020). Não faz `UPDATE` em avaliações existentes.
 
-**Ordem de aplicação:** … → 1020 → 1021 → 1022 → **1023**.
+**Ordem de aplicação:** … → 1020 → 1021 → 1022 → **1023** → **1024**.
 
 Se a 1023 ainda não tiver sido executada, a aplicação deteta que a função não existe e usa o caminho em dois passos
 (`insertClientInDb` + `associate_evaluation_client`). Funciona, mas sem a garantia de transação única.
+
+## Sugestões no formulário público (migração 1024)
+Ao escrever o nome da empresa, o cliente vê as empresas já registadas que contêm o que escreveu (a partir de 3 letras, máximo 6) e
+escolhe com um toque ou com as setas e Enter. Ignora maiúsculas, acentos, pontuação e espaços: «unitel sa» encontra «Unitel S.A.».
+Se a empresa não aparece, escreve o nome completo e o RH regista-a depois. Só são devolvidos nomes (ver «Sugestões públicas» em
+`docs/SEGURANCA_CORRECOES.md`). A pesquisa é por parte do nome; não corrige erros de escrita («Sonagol» não encontra «Sonangol»).
+
+## Registar várias empresas novas de uma vez
+No ecrã de Avaliações, o botão **«Registar N empresa(s) nova(s)»** abre a lista dos nomes que nenhuma empresa cadastrada reconhece,
+já agrupados («Chevron», «CHEVRON LDA» contam como uma). Cada nome pode ser corrigido e desmarcado antes de registar. Depois,
+«Associar … empresa(s) automaticamente» liga as restantes avaliações com o mesmo nome.
+
+## Duplicados: identificar e fundir
+Botão **«Duplicados (N)»** na página de Clientes: agrupa empresas com o mesmo nome (sem maiúsculas, acentos, pontuação nem Lda/S.A.) ou
+o mesmo NIF; sugere qual fica (ativa, com mais avaliações, mais completa, mais antiga). A ficha da empresa também avisa quando
+há um possível duplicado. Ao renomear uma empresa, a verificação de duplicados volta a correr.
+
+Fundir (`merge_clients`): passa as avaliações **pendentes**, atividades e metas para a empresa que fica, completa os dados em falta
+(NIF, contacto, e-mail, telefone, morada, sector, contrato, serviços) e escreve uma nota. **Avaliações homologadas são imutáveis**,
+nem o vínculo à empresa pode mudar; por isso, se a duplicada tiver avaliações homologadas, não é apagada: fica **inativa**, sem NIF e
+renomeada «… [fundida em CLI-xxxx]», só para preservar esse histórico. Sem homologadas, é eliminada. A ação não se desfaz.
+
+## Índice único
+A 1024 cria `clients_company_name_norm_key` (nome normalizado único) quando a base não tem duplicados. Se tiver, emite um aviso e não o
+cria; depois de fundir os duplicados, voltar a executar a 1024 (é idempotente) cria o índice.
 
 ## Correções ao cadastro (página de Clientes)
 - E-mail deixou de ser obrigatório.
@@ -72,10 +97,16 @@ Se a 1023 ainda não tiver sido executada, a aplicação deteta que a função n
 | `src/components/clients/RegistarEmpresaDaAvaliacao.tsx` | `RegistarEmpresaOferta` e `AssociarEmpresaPanel` |
 | `src/components/ui/SearchableSelect.tsx` | Nova opção `maxVisible` para listas grandes |
 | `supabase/migrations/1023_registar_cliente_pela_avaliacao.sql` | Função de registo + associação atómica |
+| `supabase/migrations/1024_sugestoes_fusao_indice_clientes.sql` | Sugestões públicas, fusão de duplicados, índice por nome normalizado |
+| `src/components/forms/CompanyNameAutocomplete.tsx` | Campo com sugestões no formulário público |
+| `src/components/clients/DuplicadosModal.tsx` | Identificar e fundir duplicados |
+| `src/components/clients/RegistarEmpresasEmLote.tsx` | Registar várias empresas novas de uma vez |
+| `supabase/tests/clientes.sql` | Teste SQL autónomo das migrações 1023 e 1024 |
 | `tests/clientes.test.mjs`, `tests/migracoes.test.mjs` | Testes da lógica e da migração |
 
 ## Como foi verificado
-- `npm run test:clientes` (7), `test:logic` (81) e `tests/migracoes.test.mjs` (4) passam.
+- `npm run test:clientes` (9), `test:logic` (81) e `tests/migracoes.test.mjs` (5) passam.
+- `supabase/tests/clientes.sql` corre contra um PostgreSQL com as migrações aplicadas e termina em ROLLBACK (ver cabeçalho do ficheiro).
 - A migração 1023 foi aplicada em PostgreSQL 16 a seguir às 1000–1022 e a função testada com: perfil sem permissão, anónimo, só nome,
   mesmo nome com outra grafia, empresa inativa, e-mail/telefone/NIF inválidos, nome inválido, dados completos, avaliação já associada e NIF duplicado.
 - Não foi possível executar `npm run lint`/`build` (sem acesso à rede para instalar dependências): a verificação de tipos foi feita

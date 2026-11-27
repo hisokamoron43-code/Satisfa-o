@@ -11,7 +11,7 @@
  * mais tarde, ao editar a empresa.
  */
 import type { Client } from '../types';
-import { procurarEmpresa, type ClientMatch } from './clientMatching.ts';
+import { procurarEmpresa, chaveEmpresa, type ClientMatch } from './clientMatching.ts';
 
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export const PHONE_RE = /^\+?[0-9 ()-]{7,20}$/;
@@ -161,4 +161,83 @@ export function dadosEmFalta(c: Pick<Client, 'contactPerson' | 'email' | 'phone'
     !c.address?.trim() && 'morada',
     !c.sector?.trim() && 'sector',
   ].filter(Boolean) as string[];
+}
+
+// ---------------------------------------------------------------------------
+// Duplicados já existentes na base de dados (para fundir)
+// ---------------------------------------------------------------------------
+
+export interface GrupoDuplicados {
+  /** Identificador estável do grupo (ids ordenados). */
+  id: string;
+  /** Porque se consideram a mesma empresa. */
+  motivo: string;
+  /** Empresas do grupo, a sugerida para ficar vem primeiro. */
+  clientes: Client[];
+}
+
+/** Quantos campos opcionais estão preenchidos (usado para sugerir qual empresa deve ficar). */
+export function completudeCliente(c: Client): number {
+  return [c.nif, c.contactPerson, c.email, c.phone, c.address, c.sector, c.contractStart]
+    .filter(v => !!(v ?? '').toString().trim()).length + (c.contractedServices?.length ? 1 : 0);
+}
+
+/**
+ * Agrupa empresas que são a mesma: mesmo nome depois de normalizar (sem maiúsculas, acentos, pontuação nem forma jurídica,
+ * ex.: «Unitel» e «UNITEL, S.A.») ou mesmo NIF. Não compara todas com todas (a base pode ter milhares de empresas): agrupa por chave.
+ * `avaliacoesPorCliente` (opcional) ajuda a escolher a que fica: ativa > mais avaliações > mais completa > mais antiga.
+ */
+export function agruparDuplicados(
+  clientes: Client[],
+  avaliacoesPorCliente: Record<string, number> = {},
+): GrupoDuplicados[] {
+  const pai = new Map<string, string>();
+  const raiz = (x: string): string => { while (pai.get(x) !== x) { pai.set(x, pai.get(pai.get(x)!)!); x = pai.get(x)!; } return x; };
+  const uniao = (a: string, b: string) => { const ra = raiz(a), rb = raiz(b); if (ra !== rb) pai.set(ra, rb); };
+  clientes.forEach(c => pai.set(c.id, c.id));
+
+  const porNome = new Map<string, string>();
+  const porNif = new Map<string, string>();
+  const motivos = new Map<string, Set<string>>();
+  const marcar = (id: string, m: string) => { if (!motivos.has(id)) motivos.set(id, new Set()); motivos.get(id)!.add(m); };
+
+  for (const c of clientes) {
+    const chave = chaveEmpresa(c.companyName);
+    if (chave.length >= 2) {
+      const outro = porNome.get(chave);
+      if (outro) { uniao(c.id, outro); marcar(c.id, 'mesmo nome'); marcar(outro, 'mesmo nome'); } else porNome.set(chave, c.id);
+    }
+    const nif = (c.nif ?? '').trim();
+    if (nif) {
+      const outro = porNif.get(nif);
+      if (outro) { uniao(c.id, outro); marcar(c.id, 'mesmo NIF'); marcar(outro, 'mesmo NIF'); } else porNif.set(nif, c.id);
+    }
+  }
+
+  const grupos = new Map<string, Client[]>();
+  for (const c of clientes) {
+    const r = raiz(c.id);
+    if (!grupos.has(r)) grupos.set(r, []);
+    grupos.get(r)!.push(c);
+  }
+
+  const ordem = (a: Client, b: Client) =>
+    (Number(b.status === 'ACTIVE') - Number(a.status === 'ACTIVE'))
+    || ((avaliacoesPorCliente[b.id] ?? 0) - (avaliacoesPorCliente[a.id] ?? 0))
+    || (completudeCliente(b) - completudeCliente(a))
+    || String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''));
+
+  return Array.from(grupos.values())
+    .filter(g => g.length > 1)
+    .map(g => {
+      const ordenado = [...g].sort(ordem);
+      const todos = new Set<string>();
+      g.forEach(c => motivos.get(c.id)?.forEach(m => todos.add(m)));
+      return {
+        id: ordenado.map(c => c.id).sort().join('|'),
+        motivo: Array.from(todos).join(' e ') || 'nomes muito parecidos',
+        clientes: ordenado,
+      };
+    })
+    .sort((a, b) => a.clientes[0].companyName.localeCompare(b.clientes[0].companyName, 'pt'));
 }

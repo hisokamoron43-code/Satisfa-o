@@ -1,5 +1,6 @@
 import { traduzirErro } from '../../services/mensagensErro';
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { CompanyNameAutocomplete } from './CompanyNameAutocomplete';
 import { useApp } from '../../context/AppContext';
 import { fetchTeamProvidersForPublic, isValidUuid, uploadEvaluationAudio } from '../../services/supabaseService';
 import type { FormQuestion } from '../../types';
@@ -869,24 +870,16 @@ export const ClientSatisfactionForm: React.FC<ClientSatisfactionFormProps> = ({ 
                         
                       </label>
                       
-                      <div className="relative">
-                        <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          required
-                          value={clientNameInput}
-                          onChange={(e) => {
-                            setClientNameInput(e.target.value);
-                            setErrorMessage('');
-                          }}
-                          placeholder="Ex: Unitel, Sonangol, Banco BAI, Chevron..."
-                          className="w-full bg-white border border-slate-300 text-slate-950 placeholder-slate-400 rounded-xl pl-10 pr-4 py-3 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand focus:border-brand transition shadow-2xs"
-                        />
-                      </div>
+                      <CompanyNameAutocomplete
+                        value={clientNameInput}
+                        onChange={(v) => { setClientNameInput(v); setErrorMessage(''); }}
+                        placeholder="Ex: Unitel, Sonangol, Banco BAI, Chevron..."
+                        inputClassName="w-full bg-white border border-slate-300 text-slate-950 placeholder-slate-400 rounded-xl pl-10 pr-4 py-3 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand focus:border-brand transition shadow-2xs"
+                      />
 
                       <p className="text-[10px] text-slate-500 mt-1 flex items-center gap-1 font-medium">
                         <ShieldCheck className="w-3 h-3 text-brand-dark flex-shrink-0" />
-                        Escreva o nome da sua empresa. Os dados são tratados de forma confidencial.
+                        Escreva as primeiras letras e escolha a sua empresa na lista. Se não aparecer, escreva o nome completo. Os dados são tratados de forma confidencial.
                       </p>
                     </div>
 

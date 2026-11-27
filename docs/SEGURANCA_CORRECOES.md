@@ -72,3 +72,13 @@ Decisões já confirmadas pelo gestor:
 
 **Limitações:** os testes não reproduzem o PostgREST nem o comportamento real do proxy. O
 comportamento de `X-Forwarded-For` e as chamadas REST diretas têm de ser confirmados em staging.
+
+
+## Sugestões públicas de empresas (migração 1024)
+O formulário anónimo passa a poder pedir sugestões de empresas já registadas (`suggest_public_company_names`). É a única função nova
+executável por `anon`; a lista de funções permitidas no teste `N-10c` foi atualizada.
+
+**Risco aceite e limites:** quem escrever 3 letras no formulário vê nomes de empresas clientes. Para não permitir listar a base:
+devolve só o nome (nunca ids, NIF ou contactos), só empresas ativas, no máximo 6 por pedido, mínimo de 3 caracteres, curingas (`%`, `_`)
+neutralizados pela normalização. A tabela `clients` continua sem leitura anónima. Quem não quiser esta exposição pode retirá-la
+com `REVOKE EXECUTE ON FUNCTION public.suggest_public_company_names(text) FROM anon;` (o formulário continua a funcionar, sem sugestões).

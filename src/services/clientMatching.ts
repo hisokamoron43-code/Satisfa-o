@@ -58,6 +58,14 @@ function tokens(nome: string): string[] {
   return uteis.length > 0 ? uteis : todos;
 }
 
+/**
+ * Chave para detetar a mesma empresa escrita de maneiras diferentes: sem maiúsculas, acentos, pontuação, espaços nem
+ * formas jurídicas («Unitel», «UNITEL, S.A.» e «Unitel Lda» dão a mesma chave).
+ */
+export function chaveEmpresa(nome: string): string {
+  return tokens(nome).join('');
+}
+
 /** Distância de Levenshtein (suficiente para nomes curtos). */
 function distancia(a: string, b: string): number {
   if (a === b) return 0;

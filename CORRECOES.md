@@ -568,3 +568,19 @@ se se deseja registá-la e registá-la. Na criação de empresa/cliente a única
 
 Detalhes e fluxo em `docs/CLIENTES_PELA_AVALIACAO.md`. **Ordem de aplicação:** 1020 → 1021 → 1022 → **1023**.
 Se a 1023 ainda não tiver sido executada, a aplicação usa o caminho em dois passos (criar e depois associar) e continua a funcionar.
+
+
+## v42 — Sugestões no formulário, fusão de duplicados, registo em lote
+
+| Pedido | Estado | Como foi resolvido |
+|---|---|---|
+| Ajudar o cliente a não escrever o nome todo e evitar variações da mesma empresa | Verificado (SQL) + Corrigido (código) | O campo «Empresa» do formulário público sugere empresas já registadas a partir de 3 letras (ignora maiúsculas, acentos, pontuação e espaços: «unitel sa» encontra «Unitel S.A.», «bai» encontra «Banco BAI»). O cliente pode sempre escrever um nome novo. Função `suggest_public_company_names` (migração **1024**) |
+| Identificar empresas já cadastradas em duplicado | Verificado (SQL + testes) + Corrigido (código) | Botão «Duplicados» na página de Clientes (agrupa por nome sem forma jurídica ou por NIF) e aviso na ficha da empresa |
+| Fundir duplicados | Verificado (SQL) + Corrigido (código) | Função `merge_clients`: passa avaliações pendentes, atividades e metas para a empresa que fica, completa dados em falta e apaga a duplicada. **Avaliações homologadas não se alteram** (são imutáveis): se existirem, a duplicada fica inativa e renomeada só para preservar o histórico |
+| Renomear uma empresa para um nome que já existe | Corrigido (código) | A verificação de duplicados também corre ao editar o nome |
+| Índice único por nome normalizado | Verificado (SQL) | Criado pela 1024 só se não houver duplicados; se houver, fica com um aviso e cria-se ao voltar a executar a migração depois de fundir |
+| Registar de uma vez as empresas novas à espera | Corrigido (código) | Botão «Registar N empresa(s) nova(s)» no ecrã de Avaliações: agrupa as grafias da mesma empresa, permite corrigir o nome e registar todas |
+| Fila de avaliações sem empresa | Já existia | Fila «Por associar empresa» com contador no ecrã de Avaliações |
+
+Teste automático da 1023 e da 1024: `supabase/tests/clientes.sql` (termina em ROLLBACK).
+**Ordem de aplicação:** … → 1022 → 1023 → **1024**.

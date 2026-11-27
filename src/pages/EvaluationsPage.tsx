@@ -42,6 +42,7 @@ import { KpiDetailModal } from '../components/analytics/KpiDetailModal';
 import { getQueueStatus } from '../services/evaluationUtils';
 import { procurarEmpresa, descreverCorrespondencia } from '../services/clientMatching';
 import { RegistarEmpresaOferta } from '../components/clients/RegistarEmpresaDaAvaliacao';
+import { RegistarEmpresasEmLote, agruparEmpresasNovas } from '../components/clients/RegistarEmpresasEmLote';
 import { exportEvaluationsPdf } from '../services/pdfExport';
 
 export const EvaluationsPage: React.FC = () => {
@@ -56,6 +57,7 @@ export const EvaluationsPage: React.FC = () => {
     refreshFromSupabase,
     addEvaluation, 
     associateEvaluationClient, 
+    registerClientForEvaluation,
     assignEvaluationProvider, 
     assignEvaluationTeam,
     updateEvaluationScores,
@@ -246,6 +248,10 @@ export const EvaluationsPage: React.FC = () => {
     .filter(ev => !ev.clientId)
     .map(ev => ({ ev, m: procurarEmpresa((ev.clientNameInput || ev.clientName || '').trim(), clients) }))
     .filter(x => (x.m.status === 'EXACT' || x.m.status === 'AUTO') && x.m.best), [evaluations, clients]);
+
+  // Empresas novas à espera (nomes que não correspondem a nenhuma empresa cadastrada), agrupadas por empresa
+  const empresasNovas = useMemo(() => agruparEmpresasNovas(evaluations, clients), [evaluations, clients]);
+  const [loteAberto, setLoteAberto] = useState(false);
 
   const [autoAssociando, setAutoAssociando] = useState(false);
   const [avisoAuto, setAvisoAuto] = useState<string | null>(null);
@@ -581,6 +587,9 @@ export const EvaluationsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {loteAberto && (
+        <RegistarEmpresasEmLote evaluations={evaluations} clients={clients} onRegister={registerClientForEvaluation} onClose={() => setLoteAberto(false)} />
+      )}
       {/* Cabeçalho */}
       <div className="bg-white rounded-2xl p-4 sm:p-6 border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
@@ -595,6 +604,16 @@ export const EvaluationsPage: React.FC = () => {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {empresasNovas.length > 0 && (
+            <button
+              onClick={() => setLoteAberto(true)}
+              title="Regista de uma vez as empresas escritas pelos clientes que ainda não estão na base de dados"
+              className="px-3 py-2 bg-amber-100 hover:bg-amber-200 text-amber-950 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Building2 className="w-4 h-4" />
+              {`Registar ${empresasNovas.length} empresa(s) nova(s)`}
+            </button>
+          )}
           {autoAssociaveis.length > 0 && (
             <button
               onClick={handleAssociarAutomaticamente}

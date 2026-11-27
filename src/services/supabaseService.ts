@@ -1748,6 +1748,63 @@ async function fetchPublicTeams(): Promise<Team[] | null> {
   }));
 }
 
+/**
+ * Sugestões de empresas já cadastradas para o formulário público (sem login), enquanto o cliente escreve.
+ * Devolve só nomes (nunca ids nem contactos), no máximo 6, e só a partir de 3 caracteres: a função
+ * suggest_public_company_names (migração 1024) impõe estes limites. Qualquer falha devolve lista vazia:
+ * as sugestões são uma ajuda, nunca bloqueiam o preenchimento.
+ */
+export async function suggestCompanyNames(query: string): Promise<string[]> {
+  const q = (query || '').trim();
+  if (q.length < 3) return [];
+  if (!isSupabaseConfigured) {
+    const norm = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
+    const alvo = norm(q);
+    if (alvo.length < 3) return [];
+    return getStore<Client[]>('clients', [])
+      .filter(c => c.status === 'ACTIVE' && norm(c.companyName).includes(alvo))
+      .slice(0, 6).map(c => c.companyName);
+  }
+  try {
+    const { data, error } = await supabase.rpc('suggest_public_company_names', { p_query: q });
+    if (error || !Array.isArray(data)) return [];
+    return data.map((r: any) => String(r.company_name ?? '')).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * FUNDIR DUAS EMPRESAS DUPLICADAS (HR / ADMIN / DIRECTOR)
+ * As avaliações pendentes, atividades e metas da empresa a remover passam para a que fica; os dados em falta são
+ * completados. As avaliações homologadas são imutáveis: se existirem, a duplicada fica inativa (não é eliminada).
+ */
+export async function mergeClientsViaRpc(keepId: string, removeId: string): Promise<{
+  success: boolean; error?: string; evaluationsMoved?: number; homologatedKept?: number; removedKept?: boolean; client?: Client;
+}> {
+  if (!isSupabaseConfigured) return { success: false, error: 'A fusão de empresas requer ligação à base de dados.' };
+  if (!isValidUuid(keepId) || !isValidUuid(removeId)) return { success: false, error: 'Identificador de empresa inválido (formato UUID esperado).' };
+  try {
+    const { data, error } = await supabase.rpc('merge_clients', { p_keep_id: keepId, p_remove_id: removeId });
+    if (error) {
+      const msg = `${error.code ?? ''} ${error.message ?? ''}`;
+      if (/PGRST202|42883/.test(msg) && /schema cache|does not exist|Could not find/i.test(msg)) {
+        return { success: false, error: 'A função de fusão ainda não existe na base de dados. Execute a migração 1024.' };
+      }
+      return { success: false, error: traduzirErro(error) };
+    }
+    if (data?.success) {
+      return {
+        success: true, evaluationsMoved: data.evaluationsMoved ?? 0, homologatedKept: data.homologatedKept ?? 0,
+        removedKept: !!data.removedKept, client: data.client ? dbRowToClient(data.client) : undefined,
+      };
+    }
+    return { success: false, error: data?.error || 'Falha ao fundir as empresas.' };
+  } catch (err: any) {
+    return { success: false, error: traduzirErro(err, 'Erro de comunicação ao fundir as empresas.') };
+  }
+}
+
 /** Nomes dos prestadores ativos de uma equipa, para o formulário anónimo (sem contactos). */
 export async function fetchTeamProvidersForPublic(teamId: string): Promise<{ id: string; name: string }[]> {
   if (!isSupabaseConfigured || !isValidUuid(teamId)) return [];

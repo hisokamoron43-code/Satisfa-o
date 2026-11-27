@@ -54,3 +54,22 @@ test('1023: regista a empresa a partir da avaliação (só o nome é obrigatóri
   assert.match(sql, /REVOKE ALL ON FUNCTION public\.register_client_for_evaluation\(uuid, jsonb\) FROM PUBLIC, anon/);
   assert.match(sql, /GRANT EXECUTE ON FUNCTION public\.register_client_for_evaluation\(uuid, jsonb\) TO authenticated/);
 });
+
+test('1024: sugestões públicas limitadas, fusão segura e índice por nome normalizado', () => {
+  const sql = semComentarios(ler('1024_sugestoes_fusao_indice_clientes.sql'));
+  // sugestões: só nomes, só ativas, mínimo 3 caracteres, máximo 6, anon pode executar
+  assert.match(sql, /RETURNS TABLE \(company_name text\)/);
+  assert.match(sql, /length\(v_q\) < 3/);
+  assert.match(sql, /c\.status = 'ACTIVE'/);
+  assert.match(sql, /LIMIT 6/);
+  assert.match(sql, /GRANT EXECUTE ON FUNCTION public\.suggest_public_company_names\(text\) TO anon, authenticated/);
+  // fusão: permissões, bloqueio ordenado, homologadas nunca alteradas, anon sem execução
+  assert.match(sql, /NOT IN \('ADMIN', 'HR', 'DIRECTOR'\)/);
+  assert.match(sql, /ORDER BY id FOR UPDATE/);
+  assert.match(sql, /WHERE client_id = r\.id AND finalized_at IS NULL/);
+  assert.match(sql, /REVOKE ALL ON FUNCTION public\.merge_clients\(uuid, uuid\) FROM PUBLIC, anon/);
+  assert.match(sql, /GRANT EXECUTE ON FUNCTION public\.merge_clients\(uuid, uuid\) TO authenticated/);
+  // índice: só se não houver duplicados
+  assert.match(sql, /CREATE UNIQUE INDEX IF NOT EXISTS clients_company_name_norm_key/);
+  assert.match(sql, /IF v_dups > 0 THEN/);
+});
